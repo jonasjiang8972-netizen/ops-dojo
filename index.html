@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>运维命令训练场</title>
+<meta name="claude:search" content="在浏览器里的模拟服务器上练习 Linux、Windows、交换机、MySQL、Docker 和 Kubernetes 常用运维命令。按模块闯关，每关有场景、提示、答案和解析，并配有售前场景题、云与虚拟化概念卡和常用端口速查。类似交互式命令行教程或运维靶场。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23141110%22/%3E%3Ctext x=%225%22 y=%2222%22 font-size=%2216%22 font-family=%22monospace%22 fill=%22%235fd4dd%22%3E%3E_%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap hd">
+    <div class="brand">
+      <h1>运维命令训练场</h1>
+      <p>在模拟服务器上敲真实命令，逐关练熟排障套路。敲错不要紧，环境随时可以重置。</p>
+    </div>
+    <div class="meta">
+      <label class="distro">Linux 发行版
+        <select id="distro"></select>
+      </label>
+      <div class="prog" aria-label="总进度">
+        <div class="pl"><b id="pNum">0</b> / <span id="pTot">0</span> 关已完成</div>
+        <div class="bar"><i id="pBar"></i></div>
+      </div>
+    </div>
+  </div>
+  <nav class="tabs wrap" id="tabs">
+    <a href="#lab" data-v="lab">命令闯关</a>
+    <a href="#quiz" data-v="quiz">售前场景题</a>
+    <a href="#concepts" data-v="concepts">云与虚拟化概念</a>
+    <a href="#ports" data-v="ports">常用端口</a>
+  </nav>
+</header>
+
+<main>
+  <section id="v-lab" class="view">
+    <div class="wrap lab">
+      <aside class="mods" id="mods" aria-label="训练模块"></aside>
+      <div class="work">
+        <article class="task" id="task"></article>
+        <div class="term" id="term">
+          <div class="tbar">
+            <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span id="tTitle">ops@web-01</span>
+            <button id="reset" type="button" class="ghost">重置环境</button>
+          </div>
+          <div id="out" class="out" role="log" aria-live="polite"></div>
+          <div class="inl">
+            <span id="ps1" class="ps1"></span>
+            <input id="cmd" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="输入命令">
+          </div>
+        </div>
+        <p class="small">提示：↑↓ 翻历史，Tab 补全，Ctrl+L 清屏。主机、IP、日志和业务数据均为虚构的练习样例。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="v-quiz" class="view" hidden>
+    <div class="wrap narrow">
+      <h2>售前场景题</h2>
+      <p class="lead">把命令放回客户现场：先选排查思路，再看解析和推荐话术。<span id="qScore"></span></p>
+      <div id="quizList"></div>
+    </div>
+  </section>
+
+  <section id="v-concepts" class="view" hidden>
+    <div class="wrap">
+      <h2>云与虚拟化概念</h2>
+      <p class="lead">售前交流中最常被问到的概念。每张卡片最后一行是可以直接对客户说的一句话。</p>
+      <div class="cards" id="cards"></div>
+    </div>
+  </section>
+
+  <section id="v-ports" class="view" hidden>
+    <div class="wrap">
+      <h2>常用端口</h2>
+      <p class="lead">做端口矩阵、排查连通性时对照用。</p>
+      <div class="ports" id="ports"></div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot"><div class="wrap">进度保存在本机浏览器中，换浏览器或清除浏览器数据后会重新开始。</div></footer>
+
+<script src="js/world.js"></script>
+<script src="js/bash.js"></script>
+<script src="js/others.js"></script>
+<script src="js/content.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
