@@ -1,0 +1,7 @@
+services:
+  ops-dojo:
+    build: .
+    container_name: ops-dojo
+    ports:
+      - "8080:80"
+    restart: always
