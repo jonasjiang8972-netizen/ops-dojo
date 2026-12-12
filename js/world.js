@@ -107,6 +107,8 @@
     W('/home/ops/.bashrc', '# .bashrc\nalias ll=\'ls -l\'\nexport PATH=$PATH:$HOME/bin\n', 'ops');
     W('/home/ops/.bash_history', 'ls\ncd /var/log\n', 'ops', '-rw-------');
     W('/home/ops/deploy.sh', '#!/bin/bash\n# 部署前检查脚本（样例）\necho "[1/3] 检查磁盘"; df -h /\necho "[2/3] 检查端口"; ss -tln | grep -E ":(80|8080)"\necho "[3/3] 检查应用"; curl -s localhost:8080/health\n', 'ops', '-rw-r--r--');
+    D('/home/ops/scripts', 'ops');
+    W('/home/ops/scripts/check_disk.sh', ['#!/bin/bash', '# 磁盘使用率巡检：超过阈值就告警', '# 用法：check_disk.sh [阈值，默认 90]', 'THRESHOLD=${1:-90}', '', 'for mp in / /data; do', "  USE=$(df -h $mp | awk 'NR==2 {print $5}' | tr -d '%')", '  if [ "$USE" -ge "$THRESHOLD" ]; then', '    echo "告警：$mp 使用率 ${USE}%，超过阈值 ${THRESHOLD}%"', '  else', '    echo "正常：$mp 使用率 ${USE}%"', '  fi', 'done'].join('\n') + '\n', 'ops', '-rwxr-xr-x');
     W('/home/ops/notes.txt', ['POC 环境信息（样例数据）', 'web-01      10.10.20.15   Nginx + CRM 应用(8080) + Docker + kubectl', 'WIN-APP01   10.10.20.30   IIS + SQL Server', 'db-01       10.10.30.20   MySQL 8.0 (db.corp.local)', 'SW-Core     10.10.20.1    核心交换机，ssh admin@10.10.20.1', 'backup      10.10.40.50   备份机 (backup.corp.local)', 'DNS         10.10.10.53'].join('\n') + '\n', 'ops');
     W('/data/backup/db_20261201.sql.gz', '(gzip)', 'root', '-rw-r--r--', 3.4 * GB);
     W('/tmp/core.30211', '(core dump)', 'root', '-rw-------', 3.1 * GB);
@@ -117,7 +119,7 @@
     const d = OT.DISTROS[distro] || OT.DISTROS.rhel;
     const S = {
       d, mode: 'bash', stack: [], user: 'ops', cwd: '/home/ops', sudo: false, err: false,
-      env: { PATH: '/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin', HOME: '/home/ops', USER: 'ops', SHELL: '/bin/bash', LANG: 'en_US.UTF-8', HOSTNAME: 'web-01', JAVA_HOME: '/usr/lib/jvm/java-17' },
+      env: { PATH: '/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin', HOME: '/home/ops', USER: 'ops', SHELL: '/bin/bash', LANG: 'en_US.UTF-8', HOSTNAME: 'web-01', JAVA_HOME: '/usr/lib/jvm/java-17', LIBVIRT_DEFAULT_URI: 'qemu+ssh://root@kvm-01/system' },
       fs: buildFS(d), freed: 0, hist: [], flags: {},
       users: ['root', 'nginx', 'mysql', d.apUser, 'app', 'ops'],
       pkgs: { nginx: d.ngv, openssh: '8.7p1', curl: '7.76.1', 'bind-utils': '9.16.23', [d.fam === 'deb' ? 'netcat-openbsd' : 'nmap-ncat']: '7.92', lsof: '4.94.0', traceroute: '2.1.0', tar: '1.34', 'docker-ce': '24.0.7', [d.apache]: '2.4.57', 'mysql-client': '8.0.35', kubectl: '1.28.4', vim: '8.2', firewalld: '1.2.5' },
@@ -162,6 +164,14 @@
       fw: d.fw === 'ufw'
         ? { rt: ['22/tcp', '8080/tcp'], perm: ['22/tcp', '8080/tcp'] }
         : { rt: ['ssh', 'cockpit', 'dhcpv6-client', '8080/tcp'], perm: ['ssh', 'cockpit', 'dhcpv6-client', '8080/tcp'] },
+      kvm: {
+        vms: [
+          { n: 'crm-app-01', st: 'running', cpu: 4, mem: 8, cap: 100, alloc: 38.2, auto: true, uuid: '3f6b2c1e-8a4d-4e7b-9c2a-5d1e7f8a9b01' },
+          { n: 'crm-db-01', st: 'running', cpu: 8, mem: 16, cap: 500, alloc: 212.7, auto: true, uuid: '7c2e9a4b-1d3f-4b6a-8e5c-0f9d2a7b4c12' },
+          { n: 'test-02', st: 'shut off', cpu: 2, mem: 4, cap: 50, alloc: 6.1, auto: false, uuid: 'a91d3e7f-5b2c-4d8e-b6a1-3c7f9e2d5a23' }
+        ],
+        snaps: {}
+      },
       cron: ['*/5 * * * * /opt/scripts/sync.py >> /var/log/app/sync.log 2>&1', '0 2 * * * /home/ops/backup.sh'],
       ctr: [
         { id: '3f2a9c1b7d4e', img: 'redis:7.2', cmd: '"docker-entrypoint.s…"', created: '3 weeks ago', up: 'Up 3 weeks', ports: '0.0.0.0:6379->6379/tcp', name: 'redis', run: true, cpu: '0.35%', mem: '12.4MiB / 15.4GiB' },
@@ -193,6 +203,7 @@
   /* 共享的网络世界 */
   OT.DNS = { 'crm.corp.local': '10.10.20.15', 'web-01.corp.local': '10.10.20.15', 'db.corp.local': '10.10.30.20', 'backup.corp.local': '10.10.40.50', 'win-app01.corp.local': '10.10.20.30', 'www.baidu.com': '110.242.68.66', 'mirrors.aliyun.com': '183.131.227.249', 'www.qq.com': '183.3.226.35' };
   OT.LAN = { '10.10.20.1': 'SW-Core', '10.10.20.15': 'web-01', '10.10.20.30': 'WIN-APP01', '10.10.20.88': 'PC-zhangwei', '10.10.30.20': 'db-01', '10.10.30.21': 'redis-01', '10.10.10.53': 'dns-01', '127.0.0.1': 'localhost' };
+  OT.PUBIP = '203.0.113.25';
   OT.WAN = { '8.8.8.8': 32, '114.114.114.114': 12, '110.242.68.66': 28, '183.131.227.249': 9, '183.3.226.35': 15, '223.5.5.5': 8 };
 
   OT.human = function (b) {

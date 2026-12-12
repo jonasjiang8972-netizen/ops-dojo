@@ -109,10 +109,37 @@
     hi = hist.length;
     let r;
     try { r = OT.run(S, line); } catch (e) { r = '（模拟器内部错误，换个写法试试）'; console.error(e); }
+    const em = typeof r === 'string' && r.match(/^\x1bEDIT:(\d):(\w+):(.+)$/);
+    if (em) { openEditor(em[3], em[1] === '1', em[2], line); return; }
     print(r);
     setPrompt();
     checkTask(line);
   }
+
+  /* vi / nano：页面内简化编辑器 */
+  const ed = $('#ed'), edText = $('#edText');
+  let edCur = null;
+  function openEditor(path, asRoot, name, line) {
+    edCur = { path, asRoot, line };
+    $('#edTitle').textContent = `${name} ${path}${asRoot ? '（root）' : ''}`;
+    edText.value = OT.editLoad(S, path);
+    if (typeof ed.showModal === 'function') ed.showModal(); else ed.setAttribute('open', '');
+    edText.focus();
+  }
+  function closeEditor(saveIt) {
+    if (!edCur) return;
+    const c = edCur; edCur = null;
+    if (saveIt) { const r = OT.editSave(S, c.path, edText.value, c.asRoot); print(r.err || r.msg, r.err ? null : 'sys'); }
+    else print('（已放弃修改）', 'sys');
+    if (ed.open) ed.close();
+    setPrompt(); checkTask(c.line); cmd.focus();
+  }
+  $('#edSave').addEventListener('click', () => closeEditor(true));
+  ed.addEventListener('close', () => closeEditor(false));
+  edText.addEventListener('keydown', e => {
+    if (e.key.toLowerCase() === 's' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); closeEditor(true); }
+    else if (e.key === 'Tab') { e.preventDefault(); const a = edText.selectionStart; edText.setRangeText('  ', a, edText.selectionEnd, 'end'); }
+  });
 
   cmd.addEventListener('keydown', e => {
     if (e.key === 'Enter') { const v = cmd.value; cmd.value = ''; runLine(v); e.preventDefault(); }

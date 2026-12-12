@@ -81,6 +81,13 @@
   </section>
 </main>
 
+<dialog id="ed" class="ed" aria-labelledby="edTitle">
+  <form method="dialog">
+    <div class="edHead"><strong id="edTitle">编辑文件</strong><span class="edTip">简化编辑器：直接修改内容。保存 = vim 的 :wq，放弃 = :q!（快捷键 Ctrl+S 保存，Esc 放弃）</span></div>
+    <textarea id="edText" spellcheck="false" autocomplete="off" aria-label="文件内容"></textarea>
+    <div class="edBtns"><button type="submit" value="cancel">放弃修改</button><button type="button" id="edSave" class="pri">保存并退出</button></div>
+  </form>
+</dialog>
 <footer class="foot"><div class="wrap">进度保存在本机浏览器中，换浏览器或清除浏览器数据后会重新开始。</div></footer>
 
 <script src="js/world.js"></script>

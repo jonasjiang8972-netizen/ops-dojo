@@ -7,6 +7,7 @@ for (const dist of ['rhel','ubuntu','kylin']) {
   const S = OT.makeWorld(dist);
   for (const m of OT.MODULES) {
     S.mode=m.sh; S.stack=[]; if(m.sh==='net') S.net.lvl='exec';
+    if(m.sh==='bash' && S.user!=='ops'){ S.user='ops'; S.cwd='/home/ops'; } // 与页面切换模块时的行为一致
     m.tasks.forEach(t=>{
       total++;
       const a = typeof t.a==='function'? t.a(S.d): t.a;

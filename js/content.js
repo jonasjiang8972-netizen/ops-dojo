@@ -113,6 +113,21 @@
       ]
     },
     {
+      id: 'script', name: 'Shell 脚本基础', lv: 2, sh: 'bash',
+      k: ['变量=值', '$?', '$(命令)', 'if [ ]; then; fi', 'for ... do ... done', '$1 ${1:-默认}', 'sed -i', 'chmod +x'],
+      tasks: [
+        { t: '定义并使用变量', d: '巡检脚本里经常要复用服务名。定义变量 APP，值为 nginx，再用 echo 把它打印出来。', h: '变量名=值（等号两边不能有空格），用 $变量名 取值；两条命令可以用 ; 写在一行。', a: 'APP=nginx; echo "要检查的服务是 $APP"', e: 'Shell 变量赋值时等号两边不能有空格，APP = nginx 会被当成执行一个叫 APP 的命令。取值用 $APP 或 ${APP}，后者在变量后面紧跟文字时必须用，比如 ${APP}_log。字符串里有变量要用双引号，单引号里的 $ 不会被替换。', ck: (l, S) => !!S.env.APP && /\$\{?APP\b/.test(l) },
+        { t: '上一条命令成功了吗', d: '脚本要根据命令成败决定下一步。检查 nginx 是否在运行，并打印这条命令的退出码。', h: '$? 保存上一条命令的退出码，0 表示成功。', a: 'systemctl is-active nginx; echo $?', e: '每条命令结束都会返回一个退出码：0 表示成功，非 0 表示失败。$? 只保存“上一条”命令的结果，中间插一条别的命令就变了。&& 是“前面成功才执行”，|| 是“前面失败才执行”，都是靠退出码判断的。', ck: R(/\$\?/) },
+        { t: '备份文件名带上日期', d: '改配置前备份，要求备份文件名带当天日期：把 /etc/nginx/nginx.conf 复制到 ~/backup/，命名为 nginx.conf.年-月-日。', h: '$(命令) 会被替换成命令的输出；date +%F 输出 2026-12-12 这种格式。', a: 'cp /etc/nginx/nginx.conf ~/backup/nginx.conf.$(date +%F)', e: '$(命令) 叫命令替换，先执行括号里的命令，再把输出放回原处。老脚本里的反引号 `命令` 作用一样。date 常用格式：+%F 是 年-月-日，+%T 是 时:分:秒，+%Y%m%d%H%M 适合拼文件名。', ck: (l, S) => Object.keys(S.fs).some(k => /^\/home\/ops\/backup\/nginx\.conf\.\d{4}-?\d\d-?\d\d/.test(k)) },
+        { t: '条件判断', d: '写一个判断：如果 /etc/nginx/nginx.conf 存在就输出“配置存在”，否则输出“配置丢失”。在终端里写成一行。', h: 'if [ -f 文件 ]; then 命令; else 命令; fi —— [ ] 里面两边都要有空格。', a: 'if [ -f /etc/nginx/nginx.conf ]; then echo "配置存在"; else echo "配置丢失"; fi', e: '[ ] 其实是 test 命令，所以方括号两边必须有空格。常用判断：-f 文件存在、-d 目录存在、-z 字符串为空、= 字符串相等；数字比较用 -eq（等于）-ne -gt（大于）-ge -lt（小于）-le。在脚本文件里一般分多行写，then、else、fi 各占一行。', ck: l => /^if\s/.test(l) && /\bfi$/.test(l) && /\[|test\s/.test(l) },
+        { t: '批量探测主机', d: '客户给了三台机器 10.10.30.20、10.10.30.21、10.10.40.50，用 for 循环逐个 ping 一次，通的打印“通”，不通的打印“不通”。', h: 'for 变量 in 列表; do 命令; done；ping -c 1 只发一个包，> /dev/null 丢掉输出，再用 && 和 || 判断。', a: 'for ip in 10.10.30.20 10.10.30.21 10.10.40.50; do ping -c 1 $ip > /dev/null && echo "$ip 通" || echo "$ip 不通"; done', e: 'for 循环把列表里的每一项依次赋给变量。列表可以直接写，也可以是 $(cat hosts.txt) 或 $(seq 1 10)。> /dev/null 把输出丢掉只保留退出码。结果：10.10.40.50 是备份机，ping 不通，可以接着用 traceroute 看断在哪一跳。', ck: l => /^for\s/.test(l) && /\bdone$/.test(l) },
+        { t: '读懂一个巡检脚本', d: '同事留下了磁盘巡检脚本 ~/scripts/check_disk.sh。先看看它的内容。', h: 'cat 文件', a: 'cat ~/scripts/check_disk.sh', e: '逐行看：第一行 #!/bin/bash 指定用 bash 执行；# 开头是注释；THRESHOLD=${1:-90} 表示取第 1 个参数，没传就用 90；for 循环遍历挂载点，$(df ... | awk ... | tr ...) 取出使用率数字，if 比较是否超过阈值。读别人的脚本是运维日常，先看懂再执行。', ck: l => /check_disk\.sh/.test(l) && /^(sudo\s+)?(cat|less|more|head|vi|vim|nano|bat)\b/.test(l) },
+        { t: '运行脚本并传参数', d: '用 80% 作为告警阈值运行这个巡检脚本。', h: 'bash 脚本路径 参数，参数在脚本里用 $1 取。', a: 'bash ~/scripts/check_disk.sh 80', e: '脚本参数依次是 $1 $2 $3……，$# 是参数个数，$@ 是全部参数，$0 是脚本名。${1:-90} 的意思是“$1 为空就用 90”，给参数设默认值很常用。根分区 94% 已经超过阈值，下一步回到“磁盘与系统资源”模块找大文件。', ck: (l, S) => !!(S.flags.lastScript && /check_disk\.sh$/.test(S.flags.lastScript.p) && S.flags.lastScript.args.length) },
+        { t: '用 sed 改默认值', d: '把脚本里的默认阈值从 90 改成 85，不打开编辑器，用一条命令直接修改文件。', h: "sed -i 's/旧内容/新内容/' 文件；脚本里写的是 ${1:-90}。", a: "sed -i 's/:-90/:-85/' ~/scripts/check_disk.sh", e: "sed 's/旧/新/' 替换每行第一处匹配，末尾加 g 替换全部。不加 -i 只把结果打印出来，不改文件，适合先预览；确认无误再加 -i 写回。更稳的做法是 sed -i.bak，会先自动备份成 .bak 文件。批量改配置里的 IP、端口经常用它。", ck: (l, S) => /\{1:-85\}/.test((S.fs['/home/ops/scripts/check_disk.sh'] || {}).c || '') },
+        { t: '写一个自己的脚本', d: '新建脚本 ~/check_web.sh，内容是检查 nginx 是否运行（systemctl is-active nginx），然后加上执行权限并运行它。可以用 vi ~/check_web.sh 在编辑器里写，也可以用 printf 一行写入。', h: "第一行写 #!/bin/bash；写完 chmod +x，再用 ./ 或完整路径执行。", a: "printf '#!/bin/bash\\nsystemctl is-active nginx\\n' > ~/check_web.sh && chmod +x ~/check_web.sh && ~/check_web.sh", e: '写脚本三步：写内容（首行 #!/bin/bash）、chmod +x 加执行权限、./脚本名 运行。真实环境多用 vim：i 进入编辑，Esc 退出编辑，:wq 保存退出。这个脚本可以放进 crontab 每 5 分钟跑一次，发现 nginx 挂了就告警或自动拉起。', ck: (l, S) => { const f = S.fs['/home/ops/check_web.sh']; return !!(f && /systemctl/.test(f.c) && /x/.test(f.m) && S.flags.scripts && S.flags.scripts['/home/ops/check_web.sh']); } }
+      ]
+    },
+    {
       id: 'sql', name: '数据库基础（SQL）', lv: 2, sh: 'sql',
       k: ['show databases;', 'use 库;', 'show tables;', 'desc 表;', 'select … where', 'group by', 'show processlist;'],
       tasks: [
@@ -138,6 +153,20 @@
         { t: '上联口有没有错包', d: '客户反映跨网段访问偶尔卡顿。查看上联口 Gi0/24 的详细统计。', h: 'show interfaces gi0/24', a: 'show interfaces gi0/24', e: '重点看 input errors 和 CRC。CRC 错误持续增长，通常是网线、光模块或光纤问题，会导致丢包和重传，表现为偶发卡顿。建议客户更换光模块或跳线后观察计数是否还涨（可以先 clear counters 清零）。', ck: l => /^(sh|show|dis|display)\s+int\w*\s+g\w*\s*0\/(0\/)?24/i.test(l) },
         { t: '打开 POC 服务器端口', d: '客户已同意。进入配置模式，打开 Gi0/5 端口。', h: '思科：conf t → interface g0/5 → no shutdown。华为：system-view → interface GigabitEthernet0/0/5 → undo shutdown。', a: 'conf t → int g0/5 → no shutdown', e: '思科配置模式层级：用户模式 > → 特权模式 # → 全局配置 (config)# → 接口配置 (config-if)#。exit 退一层，end 直接回特权模式。华为对应 system-view、quit、return。改配置前先 show running-config 留档。', ck: (l, S) => S.net.ports.find(p => p.n === 5).st !== 'disabled' },
         { t: '保存配置', d: '回到特权模式，保存配置，防止交换机重启后丢失。', h: '思科 write（或 copy running-config startup-config）；华为 save。', a: 'end → write memory', e: 'running-config 是内存中正在运行的配置，startup-config 是开机加载的配置。不保存的话设备重启后改动会丢失。这是新手最常踩的坑。', ck: (l, S) => S.net.saved }
+      ]
+    },
+    {
+      id: 'virt', name: '云与虚拟化', lv: 2, sh: 'bash',
+      k: ['systemd-detect-virt', 'dmidecode -s', 'curl ifconfig.me', 'virsh list --all', 'virsh dominfo', 'virsh start', 'virsh snapshot-create-as', 'virsh domblkinfo'],
+      tasks: [
+        { t: '这是物理机还是虚拟机', d: '客户问 web-01 是物理服务器还是虚拟机。用一条命令判断。', h: 'systemd 自带一个检测虚拟化的命令：systemd-detect-virt。', a: 'systemd-detect-virt', e: '输出 vmware、kvm、microsoft（Hyper-V）、none（物理机）等。lscpu 里的 Hypervisor vendor 行也能看出来。授权按物理 CPU 计算的软件、需要直通硬件的场景，都要先确认是不是虚拟机。', ck: l => /systemd-detect-virt|virt-what|dmidecode|lscpu/.test(l) },
+        { t: '查机器型号和序列号', d: '报修或核对资产时需要机器型号。读取这台机器的产品名称（system-product-name）。', h: 'dmidecode -s 关键字，需要 root 权限。', a: 'sudo dmidecode -s system-product-name', e: 'dmidecode 读取主板 BIOS 里的硬件信息。常用关键字：system-manufacturer 厂商、system-product-name 型号、system-serial-number 序列号（物理机报修要用）。虚拟机上显示 VMware Virtual Platform、KVM 等。', ck: R(/^sudo\s+dmidecode\b/) },
+        { t: '服务器的公网出口 IP', d: '对接第三方 API 需要把我们的公网 IP 加到对方白名单。但 ip a 里只有 10.10.20.15 这个内网地址。查出这台机器访问外网时用的公网 IP。', h: '访问一个会回显来源 IP 的网站，例如 curl ifconfig.me。', a: 'curl ifconfig.me', e: '服务器在内网，访问外网时经过防火墙或云上 NAT 网关做地址转换（SNAT），所以网卡上看不到公网 IP。云主机绑定的弹性公网 IP（EIP）也一样不在网卡上。加白名单时要给的是出口 IP，不是内网 IP。', ck: R(/curl\b.*(ifconfig\.me|ip\.sb|cip\.cc|ipinfo\.io|icanhazip|ipip\.net)/) },
+        { t: '列出所有虚拟机', d: '客户的业务跑在 KVM 宿主机 kvm-01 上（本机已配置好连接）。列出上面所有虚拟机，包括关机的。', h: 'virsh list 只显示运行中的，要加一个参数。', a: 'virsh list --all', e: 'virsh 是 KVM/libvirt 的命令行管理工具。环境变量 LIBVIRT_DEFAULT_URI=qemu+ssh://root@kvm-01/system 让 virsh 通过 SSH 管理远端宿主机，用 echo $LIBVIRT_DEFAULT_URI 可以看到。国产虚拟化平台（如华为 FusionCompute、深信服、ZStack 等）底层大多也是 KVM。', ck: R(/^(sudo\s+)?virsh\s+list\b.*--all/) },
+        { t: '查看虚拟机配置', d: '数据库虚拟机 crm-db-01 性能不够，先查它分配了几个 CPU、多少内存。', h: 'virsh dominfo 虚拟机名', a: 'virsh dominfo crm-db-01', e: 'dominfo 显示状态、vCPU 数、最大/已用内存、是否开机自启（Autostart）。扩容 CPU/内存一般要先关机再改配置（virsh setvcpus / setmaxmem），云平台上叫“变更规格”，通常需要重启。', ck: R(/^(sudo\s+)?virsh\s+dominfo\s+crm-db-01/) },
+        { t: '启动关机的虚拟机', d: '测试机 test-02 处于关机状态，客户要用它做 POC。把它启动起来。', h: 'virsh start 虚拟机名', a: 'virsh start test-02', e: 'start 开机，shutdown 正常关机（向系统发关机信号），reboot 重启，destroy 是强制断电（不是删除）。如果希望宿主机重启后自动拉起，用 virsh autostart 虚拟机名。', ck: (l, S) => S.kvm.vms.find(v => v.n === 'test-02').st === 'running' },
+        { t: '变更前打快照', d: '今晚要给 crm-db-01 升级数据库版本。升级前先给它打一个名为 before-upgrade 的快照。', h: 'virsh snapshot-create-as 虚拟机名 快照名', a: 'virsh snapshot-create-as crm-db-01 before-upgrade', e: '快照记录虚拟机某一时刻的磁盘（和可选的内存）状态，升级失败可以用 virsh snapshot-revert 回滚。快照不是备份：它和原磁盘在同一个存储上，存储坏了快照也没了；快照链太长还会拖慢磁盘性能，变更成功后要及时删除。', ck: (l, S) => (S.kvm.snaps['crm-db-01'] || []).length > 0 },
+        { t: '磁盘实际占用多少', d: '存储快满了。看看 crm-db-01 的系统盘 vda 分配了多大、实际占用了多少。', h: 'virsh domblkinfo 虚拟机名 磁盘名；磁盘名可以先用 virsh domblklist 查。', a: 'virsh domblkinfo crm-db-01 vda', e: 'Capacity 是分配给虚拟机的容量，Allocation 是在宿主机存储上实际占用的空间。精简置备（thin）用多少占多少，所以可以“超分”：所有虚拟机加起来的容量大于实际存储。超分能省钱，但要监控实际使用率，存储写满时所有虚拟机都会出问题。', ck: R(/^(sudo\s+)?virsh\s+(domblkinfo|domblklist|vol-info)\b/) }
       ]
     },
     {

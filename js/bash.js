@@ -73,19 +73,35 @@
     out.push({ t: cur, sep: null });
     return out;
   }
-  function envv(n) { if (n === '?') return S.err ? '1' : '0'; return S.env[n] != null ? S.env[n] : ''; }
+  function envv(n) {
+    if (n === '?') return String(S.prevErr == null ? 0 : S.prevErr);
+    if (n === '$') return '4821';
+    if (n === '#') return S.env['#'] != null ? S.env['#'] : '0';
+    if (n === '*') n = '@';
+    return S.env[n] != null ? S.env[n] : '';
+  }
+  /* 解析 $名字、${名字}、${名字:-默认}、${#名字}、$? $# $@ 等，返回 [值, 长度] */
+  function dollar(s, i) {
+    const t = s.slice(i);
+    let m = t.match(/^\$\{(\w+):?-([^}]*)\}/);
+    if (m) { const v = envv(m[1]); return [v !== '' ? v : m[2], m[0].length]; }
+    m = t.match(/^\$\{#(\w+)\}/); if (m) return [String(envv(m[1]).length), m[0].length];
+    m = t.match(/^\$(?:\{(\w+)\}|(\d|\w+|[?#@*$]))/);
+    if (m) return [envv(m[1] || m[2]), m[0].length];
+    return null;
+  }
   function tok(s) {
     const out = []; let cur = '', q = null, has = false, quoted = false;
     for (let i = 0; i < s.length; i++) {
       const ch = s[i];
       if (q) {
         if (ch === q) { q = null; continue; }
-        if (q === '"' && ch === '$') { const m = s.slice(i).match(/^\$\{?(\w+|\?)\}?/); if (m) { cur += envv(m[1]); i += m[0].length - 1; continue; } }
+        if (q === '"' && ch === '$') { const m = dollar(s, i); if (m) { cur += m[0]; i += m[1] - 1; continue; } }
         cur += ch; continue;
       }
       if (ch === "'" || ch === '"') { q = ch; has = true; quoted = true; continue; }
       if (/\s/.test(ch)) { if (has) { out.push({ v: cur, q: quoted }); cur = ''; has = false; quoted = false; } continue; }
-      if (ch === '$') { const m = s.slice(i).match(/^\$\{?(\w+|\?)\}?/); if (m) { cur += envv(m[1]); i += m[0].length - 1; has = true; continue; } }
+      if (ch === '$') { const m = dollar(s, i); if (m) { cur += m[0]; i += m[1] - 1; if (m[0] !== '') has = true; continue; } }
       if (ch === '\\' && i + 1 < s.length) { cur += s[++i]; has = true; continue; }
       cur += ch; has = true;
     }
@@ -162,7 +178,7 @@
   const C = {};
   const FILTERS = new Set(['grep', 'wc', 'sort', 'uniq', 'head', 'tail', 'awk', 'cut', 'less', 'more', 'cat', 'column', 'tr', 'xargs', 'tee', 'egrep']);
 
-  C.help = () => ['模拟环境支持常见命令，例如：', '  文件  pwd ls cd cat less head tail find cp mv rm mkdir touch tar', '  文本  grep wc sort uniq awk cut  （支持 | 管道和 > >> 重定向）', '  用户  whoami id sudo su useradd passwd chmod chown', '  进程  ps top kill pkill systemctl journalctl', '  资源  df du free uptime lsblk lscpu nproc uname', '  网络  ip ss lsof ping traceroute curl dig nslookup nc telnet ssh ' + (S.d.fw === 'ufw' ? 'ufw' : 'firewall-cmd'), '  软件  ' + (S.d.pm === 'apt' ? 'apt dpkg' : 'dnf yum rpm') + ' crontab history echo export env which', '  容器  docker kubectl     数据库  mysql', '按 ↑↓ 翻历史命令，Tab 补全，Ctrl+L 清屏。'].join('\n');
+  C.help = () => ['模拟环境支持常见命令，例如：', '  文件  pwd ls cd cat less head tail find cp mv rm mkdir touch tar', '  文本  grep wc sort uniq awk cut  （支持 | 管道和 > >> 重定向）', '  用户  whoami id sudo su useradd passwd chmod chown', '  进程  ps top kill pkill systemctl journalctl', '  资源  df du free uptime lsblk lscpu nproc uname', '  网络  ip ss lsof ping traceroute curl dig nslookup nc telnet ssh ' + (S.d.fw === 'ufw' ? 'ufw' : 'firewall-cmd'), '  软件  ' + (S.d.pm === 'apt' ? 'apt dpkg' : 'dnf yum rpm') + ' crontab history echo export env which', '  脚本  变量 $(命令) if [ ] for while 函数 seq sed printf  vi/nano 编辑文件', '  容器  docker kubectl     数据库  mysql     虚拟化  systemd-detect-virt dmidecode virsh', '按 ↑↓ 翻历史命令，Tab 补全，Ctrl+L 清屏。'].join('\n');
   C.man = a => a[0] ? `${a[0]} 的手册（模拟）：真实环境输入 man ${a[0]} 查看完整说明，按 q 退出。\n常用替代：${a[0]} --help` : E('What manual page do you want?');
   C.clear = () => '\x1bCLEAR';
   C.pwd = () => S.cwd;
@@ -362,8 +378,120 @@
   C.tee = (a, inp) => { a.filter(x => x[0] !== '-').forEach(p => writeFile(p, (inp || '') + '\n', a.includes('-a'))); return inp || ''; };
   C.tr = (a, inp) => { if (a[0] === '-d') return (inp || '').split(a[1]).join(''); if (a[0] === 'a-z' && a[1] === 'A-Z') return (inp || '').toUpperCase(); return inp || ''; };
   C.xargs = () => E('xargs: 模拟环境暂不支持 xargs，请分步执行');
-  C.echo = a => { const n = a[0] === '-n'; const e = a[0] === '-e'; return (n || e ? a.slice(1) : a).join(' '); };
-  C.printf = a => (a[0] || '').replace(/\\n/g, '\n');
+  const unesc = t => t.replace(/\\n/g, '\n').replace(/\\t/g, '\t');
+  C.echo = a => { let i = 0, e = false; while (/^-[neE]+$/.test(a[i] || '')) { if (a[i].includes('e')) e = true; i++; } const t = a.slice(i).join(' '); return e ? unesc(t) : t; };
+  C.printf = a => {
+    if (!a.length) return E('printf: usage: printf format [arguments]');
+    const fmt = unesc(a[0]), args = a.slice(1);
+    const n = (fmt.match(/%-?\d*[sd]/g) || []).length;
+    let r = '', k = 0;
+    do {
+      r += fmt.replace(/%(-?)(\d*)([sd%])/g, (m, l, w, c) => { if (c === '%') return '%'; let v = args[k++] != null ? args[k - 1] : ''; if (c === 'd') v = String(parseInt(v, 10) || 0); return w ? (l ? String(v).padEnd(+w) : String(v).padStart(+w)) : v; });
+    } while (n && k < args.length);
+    return r.replace(/\n$/, '');
+  };
+  function testExpr(a) {
+    if (a[0] === '!') { const r = testExpr(a.slice(1)); return r === null ? null : !r; }
+    if (a.length === 0) return false;
+    if (a.length === 1) return a[0] !== '';
+    if (a.length === 2) {
+      const [op, v] = a, p = rp(v), f = F(p);
+      const T = { '-z': v === '', '-n': v !== '', '-e': !!f, '-f': !!f && !f.d, '-d': !!f && !!f.d, '-s': !!f && !f.d && fsize(p) > 0, '-r': !!f && canRead(p), '-w': !!f && (isRoot() || f.o === S.user), '-x': !!f && /x/.test(f.m), '-L': false };
+      return op in T ? T[op] : null;
+    }
+    if (a.length === 3) {
+      const [x, op, y] = a;
+      if (/^-(eq|ne|gt|ge|lt|le)$/.test(op)) {
+        if (!/^-?\d+$/.test(x) || !/^-?\d+$/.test(y)) throw new Error(`bash: [: ${/^-?\d+$/.test(x) ? y : x}: integer expression expected`);
+        const nx = +x, ny = +y;
+        return { '-eq': nx === ny, '-ne': nx !== ny, '-gt': nx > ny, '-ge': nx >= ny, '-lt': nx < ny, '-le': nx <= ny }[op];
+      }
+      if (op === '=' || op === '==') return /[*?]/.test(y) ? new RegExp('^' + y.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$').test(x) : x === y;
+      if (op === '!=') return x !== y;
+      if (op === '=~') { try { return new RegExp(y).test(x); } catch (err) { return null; } }
+      if (op === '<') return x < y; if (op === '>') return x > y;
+    }
+    return null;
+  }
+  C.test = C['['] = C['[['] = (a, inp, name) => {
+    const args = a.slice();
+    const close = { '[': ']', '[[': ']]' }[name];
+    if (close) { if (args[args.length - 1] !== close) return E(`bash: ${name}: missing \`${close}'`) + '\n' + NOTE(`${name} 和 ${close} 两边都要留空格，例如 [ -f 文件 ]`); args.pop(); }
+    let r;
+    try { r = testExpr(args); } catch (x) { return E(x.message); }
+    if (r === null) return E(`bash: ${name}: 模拟环境不支持这种判断写法`) + '\n' + NOTE('常用判断：-f 文件存在、-d 目录存在、-z 字符串为空、= 字符串相等、-eq/-gt/-lt 数字比较');
+    if (!r) S.err = true;
+    return '';
+  };
+  C.seq = a => {
+    const n = a.filter(x => /^-?\d+$/.test(x)).map(Number);
+    const [s0, st, e0] = n.length === 1 ? [1, 1, n[0]] : n.length === 2 ? [n[0], 1, n[1]] : n.length === 3 ? n : [null];
+    if (s0 === null) return E('seq: missing operand');
+    const r = []; for (let i = s0; st > 0 ? i <= e0 : i >= e0; i += st) { r.push(i); if (r.length > 1000) break; }
+    return r.join('\n');
+  };
+  C.basename = a => (a[0] ? base(a[0].replace(/\/+$/, '')).replace(a[1] ? new RegExp(a[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$') : /$^/, '') : E('basename: missing operand'));
+  C.dirname = a => (a[0] ? par(a[0].replace(/\/+$/, '')) || '.' : E('dirname: missing operand'));
+  C.read = () => { S.err = true; return NOTE('模拟终端不支持 read 交互输入，可以改用脚本参数 $1 传值'); };
+  C.sed = (a, inp) => {
+    let inplace = false, quiet = false, ext = false; const scripts = [], files = [];
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i];
+      if (/^-i/.test(x)) { inplace = true; continue; }
+      if (x === '-n') { quiet = true; continue; }
+      if (x === '-E' || x === '-r') { ext = true; continue; }
+      if (x === '-e') { scripts.push(a[++i]); continue; }
+      if (/^-[a-zA-Z]+$/.test(x)) { if (x.includes('n')) quiet = true; if (x.includes('i')) inplace = true; if (/[Er]/.test(x)) ext = true; continue; }
+      if (!scripts.length) scripts.push(x); else files.push(x);
+    }
+    if (!scripts.length) return E('Usage: sed [OPTION]... {script} [input-file]...');
+    const toRe = (r, fl) => { if (!ext) r = r.replace(/\\([(){}+?|])|([(){}+?|])/g, (m, esc1, raw) => (esc1 ? esc1 : '\\' + raw)); return new RegExp(r, fl); };
+    const cmds = [];
+    for (const sc of scripts.join(';').split(/;(?=\s*(?:\d|\$|\/|s\W|[pd]\b))/)) {
+      let t = sc.trim(); if (!t) continue;
+      const am = t.match(/^(\d+|\$|\/(?:[^/\\]|\\.)*\/)(?:,(\d+|\$|\/(?:[^/\\]|\\.)*\/))?\s*/);
+      const addr = am ? [am[1], am[2]] : null; if (am) t = t.slice(am[0].length);
+      if (t[0] === 's') {
+        const d = t[1], parts = []; let cur = '';
+        for (let i = 2; i < t.length; i++) { if (t[i] === '\\' && t[i + 1] === d) { cur += d; i++; continue; } if (t[i] === d) { parts.push(cur); cur = ''; continue; } cur += t[i]; }
+        parts.push(cur);
+        if (parts.length < 3) return E(`sed: -e expression #1, char ${t.length}: unterminated \`s' command`);
+        let re; try { re = toRe(parts[0], parts[2].includes('g') ? 'g' + (parts[2].includes('I') ? 'i' : '') : (parts[2].includes('I') ? 'i' : '')); } catch (x) { return E('sed: -e expression #1: 正则写法有误'); }
+        cmds.push({ addr, k: 's', re, to: parts[1].replace(/\$/g, '$$$$').replace(/\\(\d)/g, '$$$1').replace(/(^|[^\\])&/g, '$1$$&').replace(/\\&/g, '&'), p: parts[2].includes('p') });
+      } else if (t === 'p' || t === 'd') cmds.push({ addr, k: t });
+      else return E(`sed: -e expression #1, char 1: unknown command: \`${t[0] || ''}'`) + '\n' + NOTE('模拟环境支持 s/旧/新/g 替换、Np 打印、Nd 删除、/关键字/d');
+    }
+    const one = (text) => {
+      const ls = text.split('\n'); const tail = ls[ls.length - 1] === '' ? ls.pop() : null; const res = [];
+      const hit = (addr, i, l) => {
+        if (!addr) return true;
+        const m1 = x => (x === '$' ? i === ls.length - 1 : x[0] === '/' ? toRe(x.slice(1, -1)).test(l) : i + 1 === +x);
+        if (!addr[1]) return m1(addr[0]);
+        const lo = addr[0] === '$' ? ls.length : +addr[0], hi = addr[1] === '$' ? ls.length : +addr[1];
+        return i + 1 >= lo && i + 1 <= hi;
+      };
+      ls.forEach((l, i) => {
+        let del = false;
+        for (const c of cmds) {
+          if (!hit(c.addr, i, l)) continue;
+          if (c.k === 'd') { del = true; break; }
+          if (c.k === 'p') res.push(l);
+          if (c.k === 's') { const nl = l.replace(c.re, c.to); if (c.p && nl !== l) res.push(nl); l = nl; }
+        }
+        if (!del && !quiet) res.push(l);
+      });
+      return res.join('\n') + (tail !== null && res.length ? '\n' : '');
+    };
+    if (!files.length) { if (inp == null) return E('sed: no input files'); return one(inp + '\n').replace(/\n$/, ''); }
+    const out = [];
+    for (const f of files) {
+      const r = readFile(f, 'sed'); if (r.e) { out.push(r.e.replace(/^sed: /, 'sed: can\'t read ').replace(': No such', ': No such')); continue; }
+      const res = one(r.t);
+      if (inplace) { const w = writeFile(f, res); if (w) out.push(E(`sed: couldn't open temporary file ${f.replace(/[^/]*$/, '')}sedXXXX: Permission denied`)); }
+      else out.push(res.replace(/\n$/, ''));
+    }
+    return out.filter(Boolean).join('\n');
+  };
   C.touch = a => { const out = []; a.filter(x => x[0] !== '-').forEach(p => { const ap = rp(p); if (F(ap)) return; const r = writeFile(p, ''); if (r) out.push(r.replace('bash:', 'touch: cannot touch').replace(': Permission', ': Permission')); }); return out.join('\n'); };
   C.mkdir = a => {
     const { f, rest } = flagsOf(a); const out = [];
@@ -669,6 +797,16 @@
     const used = Math.max(ROOT_USED - S.freed, 20 * 1024 ** 3);
     const rows = [['devtmpfs', 7.7 * 1024 ** 3, 0, '/dev'], ['tmpfs', 7.7 * 1024 ** 3, 1.2 * 1024 ** 2, '/run'], [S.d.fam === 'deb' ? '/dev/mapper/ubuntu--vg-root' : '/dev/mapper/vg-root', ROOT_SIZE, used, '/'], ['/dev/sda1', 1014 * 1024 ** 2, 312 * 1024 ** 2, '/boot'], ['/dev/sdb1', 200 * 1024 ** 3, 121 * 1024 ** 3, '/data']];
     const fmt = v => (h ? OT.human(v) : String(Math.round(v / 1024)));
+    const want = a.filter(x => x[0] !== '-');
+    if (want.length) {
+      const pick = [];
+      for (const w of want) {
+        const ap = rp(w); if (!F(ap)) return E(`df: ${w}: No such file or directory`);
+        const r = rows.filter(x => ap === x[3] || ap.startsWith(x[3] === '/' ? '/' : x[3] + '/')).sort((x, y) => y[3].length - x[3].length)[0];
+        if (r && !pick.includes(r)) pick.push(r);
+      }
+      rows.length = 0; rows.push(...pick);
+    }
     return [(h ? 'Filesystem                    Size  Used Avail Use% Mounted on' : 'Filesystem                 1K-blocks      Used Available Use% Mounted on')]
       .concat(rows.map(r => `${pad(r[0], 28)} ${lpad(fmt(r[1]), h ? 5 : 10)} ${lpad(fmt(r[2]), h ? 5 : 10)} ${lpad(fmt(r[1] - r[2]), h ? 5 : 10)} ${lpad(Math.round(r[2] / r[1] * 100) + '%', 4)} ${r[3]}`)).join('\n');
   };
@@ -707,11 +845,17 @@
     : 'Architecture:            x86_64\nCPU(s):                  4\nVendor ID:               GenuineIntel\nModel name:              Intel(R) Xeon(R) Gold 6248R CPU @ 3.00GHz\nThread(s) per core:      1\nHypervisor vendor:       VMware\nVirtualization type:     full';
   C.lsblk = () => ['NAME          MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS', 'sda             8:0    0   60G  0 disk ', '├─sda1          8:1    0    1G  0 part /boot', '└─sda2          8:2    0   59G  0 part ', '  ├─vg-root   253:0    0   50G  0 lvm  /', '  └─vg-swap   253:1    0    4G  0 lvm  [SWAP]', 'sdb             8:16   0  200G  0 disk ', '└─sdb1          8:17   0  200G  0 part /data', 'sdc             8:32   0  100G  0 disk '].join('\n');
   C.mount = a => a.length ? (isRoot() ? '' : E('mount: only root can do that')) : '/dev/mapper/vg-root on / type xfs (rw,relatime)\n/dev/sda1 on /boot type xfs (rw,relatime)\n/dev/sdb1 on /data type xfs (rw,relatime)\ntmpfs on /run type tmpfs (rw,nosuid,nodev)';
-  C.date = () => new Date().toString().replace(/ GMT.*/, '') + ' CST';
+  C.date = (a = []) => {
+    const d = new Date(), f = (a.find(x => x[0] === '+') || '').slice(1);
+    if (!f) return d.toString().replace(/ GMT.*/, '') + ' CST';
+    const p = n => String(n).padStart(2, '0'), Y = d.getFullYear();
+    const M = { F: `${Y}-${p(d.getMonth() + 1)}-${p(d.getDate())}`, T: `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`, Y, y: String(Y).slice(2), m: p(d.getMonth() + 1), d: p(d.getDate()), H: p(d.getHours()), M: p(d.getMinutes()), S: p(d.getSeconds()), s: Math.floor(d / 1000), '%': '%' };
+    return f.replace(/%([FTYymdHMSs%])/g, (m, c) => M[c]);
+  };
   C.env = C.printenv = () => Object.entries(S.env).map(([k, v]) => `${k}=${v}`).join('\n');
   C.export = a => { a.forEach(x => { const m = x.match(/^(\w+)=(.*)$/); if (m) S.env[m[1]] = m[2]; }); return ''; };
   C.history = () => S.hist.map((h, i) => `${lpad(i + 1, 5)}  ${h}`).join('\n');
-  C.alias = () => "alias ll='ls -l'\nalias grep='grep --color=auto'";
+  C.alias = a => a && a.length ? '' :  "alias ll='ls -l'\nalias grep='grep --color=auto'";
   C.sleep = () => '';
   C.true = () => '';
   C.false = () => { S.err = true; return ''; };
@@ -723,7 +867,15 @@
   C.nginx = a => (a.includes('-t') ? `nginx: the configuration file /etc/nginx/nginx.conf syntax is ok\nnginx: configuration file /etc/nginx/nginx.conf test is successful` : a.includes('-v') || a.includes('-V') ? `nginx version: nginx/${S.d.ngv}` : E('nginx: 请用 systemctl 管理 nginx 服务'));
   C.java = a => (a.includes('-version') ? 'openjdk version "17.0.9" 2023-10-17 LTS\nOpenJDK Runtime Environment (Red_Hat-17.0.9.0.9-2) (build 17.0.9+9-LTS)' : E('java: 模拟环境仅支持 java -version'));
   C.python3 = C.python = a => (a.includes('--version') || a.includes('-V') ? 'Python 3.9.18' : '（模拟环境不支持交互式 Python）');
-  C.vi = C.vim = C.nano = a => `（模拟环境不支持交互编辑器。可以用 cat 查看 ${a[0] || '文件'}，用 echo "内容" >> 文件 追加内容）\n${NOTE('vim 基本操作：i 进入编辑，Esc 退出编辑，:wq 保存退出，:q! 不保存退出')}`;
+  C.vi = C.vim = C.nano = C.vim = (a, inp, name) => {
+    const f = a.filter(x => x[0] !== '-' && x[0] !== '+')[0];
+    if (!f) return E(`${name}: 请指定要编辑的文件，例如 ${name} ~/check.sh`);
+    const ap = rp(f), e = F(ap);
+    if (e && e.d) return E(`${name}: ${f} is a directory`);
+    if (!F(par(ap))) return E(`${name}: ${f}: 所在目录不存在`);
+    if (e && !canRead(ap)) return E(`${name}: ${f}: Permission denied`) + '\n' + NOTE('用 sudo ' + name + ' ' + f + ' 以 root 身份编辑');
+    return `\x1bEDIT:${isRoot() ? 1 : 0}:${name}:${ap}`;
+  };
 
   /* 网络 */
   C.ip = a => {
@@ -871,6 +1023,7 @@
       url = x;
     }
     if (!url) return E("curl: try 'curl --help' or 'curl --manual' for more information");
+    if (/^(https?:\/\/)?(ifconfig\.me|ip\.sb|cip\.cc|ipinfo\.io\/ip|icanhazip\.com|myip\.ipip\.net)\/?$/.test(url)) return /cip\.cc|ipip/.test(url) ? `IP\t: ${OT.PUBIP}\n地址\t: （模拟）本地运营商出口` : OT.PUBIP;
     const m = url.match(/^(?:(https?):\/\/)?([^/:]+)(?::(\d+))?(\/.*)?$/);
     if (!m) return E(`curl: (3) URL using bad/illegal format or missing URL`);
     const scheme = m[1] || 'http', host = m[2], port = +(m[3] || (scheme === 'https' ? 443 : 80)), path = m[4] || '/';
@@ -1066,15 +1219,36 @@
   C.sudo = () => '';
 
   /* 脚本执行 */
-  function runScript(p) {
+  function runScript(p, args = []) {
     const ap = rp(p), e = F(ap);
     if (!e) return E(`bash: ${p}: No such file or directory`);
-    if (base(ap) === 'deploy.sh') { S.flags.deploy = true; return ['[1/3] 检查磁盘', C.df(['-h', '/']).split('\n').filter((l, i) => i === 0 || /\s\/$/.test(l)).join('\n'), '[2/3] 检查端口', C.ss(['-tln']).split('\n').filter(l => /:(80|8080)\s/.test(l)).join('\n'), '[3/3] 检查应用', '{"status":"UP"}'].join('\n'); }
+    if (e.d) return E(`bash: ${p}: Is a directory`);
+    if (!canRead(ap)) return E(`bash: ${p}: Permission denied`);
+    if (base(ap) === 'deploy.sh') { S.flags.deploy = true; return ['[1/3] 检查磁盘', C.df(['-h', '/']), '[2/3] 检查端口', C.ss(['-tln']).split('\n').filter(l => /:(80|8080)\s/.test(l)).join('\n'), '[3/3] 检查应用', '{"status":"UP"}'].join('\n'); }
     if (base(ap) === 'sync.py') return '（模拟：脚本启动后一直循环运行，按 Ctrl+C 结束）';
-    return '（模拟：脚本已执行）';
+    if (/\.py$/.test(ap)) return '（模拟环境只能运行 Shell 脚本）';
+    if (CUR.depth > 4) return E('bash: 脚本嵌套太深，模拟器已停止');
+    const out = [], keep = setArgs(p, args), prev = CUR;
+    CUR = { script: 1, loop: 0, fn: 0, depth: prev.depth + 1 };
+    try { runSrc(e.c, out); }
+    catch (x) { if (x && x.exit != null) { S.err = x.exit !== 0; S.exitCode = x.exit; } else if (!(x && x.ret != null)) throw x; }
+    finally { CUR = prev; restoreArgs(keep); }
+    S.flags.scripts = S.flags.scripts || {};
+    S.flags.scripts[ap] = (S.flags.scripts[ap] || 0) + 1;
+    S.flags.lastScript = { p: ap, args: args.slice() };
+    return out.filter(x => x !== '').join('\n');
   }
-  C.bash = C.sh = a => (a[0] ? runScript(a[0]) : '（模拟：已在 bash 中）');
-  C.source = C['.'] = a => (a[0] ? '' : E('bash: source: filename argument required'));
+  C.bash = C.sh = a => {
+    const rest = a.filter(x => !/^-[xenv]+$/.test(x));
+    if (a[0] === '-c') { const out = []; runSrc(a[1] || '', out); return out.filter(Boolean).join('\n'); }
+    if (a.includes('-n')) { const f = F(rp(rest[0] || '')); if (!f) return E(`bash: ${rest[0]}: No such file or directory`); try { parse(splitStmts(f.c), { i: 0 }, []); return ''; } catch (x) { return E(x.message); } }
+    return rest[0] ? runScript(rest[0], rest.slice(1)) : '（模拟：已在 bash 中）';
+  };
+  C.source = C['.'] = a => {
+    if (!a[0]) return E('bash: source: filename argument required');
+    const r = readFile(a[0], 'bash'); if (r.e) return r.e;
+    const out = []; runSrc(r.t, out); return out.filter(Boolean).join('\n');
+  };
 
   /* Docker */
   function ctrFind(n) { return S.ctr.find(c => c.name === n || c.id.startsWith(n)); }
@@ -1211,6 +1385,65 @@
     return E(`error: unknown command "${verb}" for "kubectl"`);
   };
 
+  /* 虚拟化：本机识别 + virsh 管理 KVM 宿主机 kvm-01 */
+  const kvmArm = () => S.d.arch === 'aarch64';
+  C['systemd-detect-virt'] = a => (a.includes('-c') || a.includes('--container') ? 'none' : kvmArm() ? 'kvm' : 'vmware');
+  C['virt-what'] = () => (isRoot() ? (kvmArm() ? 'kvm' : 'vmware') : E('virt-what: this script must be run as root'));
+  C.dmidecode = a => {
+    if (!isRoot()) return E('# dmidecode 3.3\n/sys/firmware/dmi/tables/smbios_entry_point: Permission denied\n/dev/mem: Permission denied') + '\n' + NOTE('dmidecode 读取硬件信息需要 root，前面加 sudo');
+    const I = kvmArm()
+      ? { 'system-manufacturer': 'Huawei', 'system-product-name': 'KVM Virtual Machine', 'system-serial-number': 'Not Specified', 'system-uuid': '6f1c2a8e-3b7d-4c55-9a1e-2d4b8f0c7e31' }
+      : { 'system-manufacturer': 'VMware, Inc.', 'system-product-name': 'VMware Virtual Platform', 'system-serial-number': 'VMware-56 4d 8a 1c 9e 2b 7f 30-5a 61 c4 0e 72 9d b3 18', 'system-uuid': '1c8a4d56-2b9e-307f-5a61-c40e729db318' };
+    const k = a[a.indexOf('-s') + 1];
+    if (a.includes('-s')) return I[k] || E(`Invalid string keyword: ${k || ''}\nValid string keywords are:\n  system-manufacturer\n  system-product-name\n  system-serial-number\n  system-uuid`);
+    return ['# dmidecode 3.3', 'Handle 0x0001, DMI type 1, 27 bytes', 'System Information', `\tManufacturer: ${I['system-manufacturer']}`, `\tProduct Name: ${I['system-product-name']}`, `\tSerial Number: ${I['system-serial-number']}`, `\tUUID: ${I['system-uuid']}`].join('\n');
+  };
+  C.virsh = a => {
+    const K = S.kvm, verb = a.filter(x => x[0] !== '-')[0], pos = a.filter(x => x[0] !== '-').slice(1);
+    const uri = S.env.LIBVIRT_DEFAULT_URI;
+    if (!uri) return E('error: failed to connect to the hypervisor\nerror: Failed to connect socket to \'/var/run/libvirt/libvirt-sock\': No such file or directory') + '\n' + NOTE('web-01 本身不是宿主机。执行 export LIBVIRT_DEFAULT_URI=qemu+ssh://root@kvm-01/system 连接到宿主机 kvm-01');
+    const vm = n => K.vms.find(v => v.n === n);
+    const need = () => { const v = vm(pos[0]); return v ? null : E(`error: failed to get domain '${pos[0] || ''}'`) + (pos[0] ? '' : '\n' + NOTE('后面要跟虚拟机名称，先用 virsh list --all 看名称')); };
+    if (!verb || verb === 'help') return '常用：list --all | start | shutdown | destroy | reboot | dominfo | domblklist | domblkinfo | snapshot-create-as | snapshot-list | snapshot-revert | autostart | nodeinfo | uri';
+    if (verb === 'uri') return uri;
+    if (verb === 'list') {
+      const all = a.includes('--all');
+      let id = 0;
+      const rows = K.vms.map(v => ({ v, id: v.st === 'running' ? ++id : '-' })).filter(r => all || r.v.st === 'running');
+      return [' Id   Name         State', '-----------------------------'].concat(rows.map(r => ` ${pad(r.id, 4)} ${pad(r.v.n, 12)} ${r.v.st}`)).join('\n') + (all ? '' : '\n' + NOTE('只显示运行中的虚拟机；加 --all 才能看到关机的'));
+    }
+    if (verb === 'nodeinfo') return kvmArm()
+      ? 'CPU model:           aarch64\nCPU(s):              96\nCPU frequency:       2600 MHz\nCPU socket(s):       2\nCore(s) per socket:  48\nThread(s) per core:  1\nNUMA cell(s):        4\nMemory size:         527841556 KiB'
+      : 'CPU model:           x86_64\nCPU(s):              64\nCPU frequency:       2900 MHz\nCPU socket(s):       2\nCore(s) per socket:  16\nThread(s) per core:  2\nNUMA cell(s):        2\nMemory size:         395865432 KiB';
+    const miss = need(); if (miss) return miss;
+    const v = vm(pos[0]);
+    if (verb === 'dominfo') return [`Id:             ${v.st === 'running' ? K.vms.filter(x => x.st === 'running').indexOf(v) + 1 : '-'}`, `Name:           ${v.n}`, `UUID:           ${v.uuid}`, 'OS Type:        hvm', `State:          ${v.st}`, `CPU(s):         ${v.cpu}`, `Max memory:     ${v.mem * 1048576} KiB`, `Used memory:    ${v.mem * 1048576} KiB`, 'Persistent:     yes', `Autostart:      ${v.auto ? 'enable' : 'disable'}`].join('\n');
+    if (verb === 'start') { if (v.st === 'running') return E(`error: Failed to start domain '${v.n}'\nerror: Requested operation is not valid: domain is already running`); v.st = 'running'; return `Domain '${v.n}' started`; }
+    if (verb === 'shutdown') { if (v.st !== 'running') return E(`error: Failed to shutdown domain '${v.n}'\nerror: Requested operation is not valid: domain is not running`); v.st = 'shut off'; return `Domain '${v.n}' is being shutdown`; }
+    if (verb === 'destroy') { if (v.st !== 'running') return E(`error: Failed to destroy domain '${v.n}'\nerror: Requested operation is not valid: domain is not running`); v.st = 'shut off'; return `Domain '${v.n}' destroyed\n` + NOTE('destroy 相当于直接拔电源，不是删除虚拟机。正常关机优先用 shutdown'); }
+    if (verb === 'reboot') return v.st === 'running' ? `Domain '${v.n}' is being rebooted` : E(`error: Requested operation is not valid: domain is not running`);
+    if (verb === 'autostart') { v.auto = !a.includes('--disable'); return `Domain '${v.n}' ${v.auto ? 'marked as autostarted' : 'unmarked as autostarted'}`; }
+    if (verb === 'domblklist') return ' Target   Source\n------------------------------------------------\n' + ` vda      /var/lib/libvirt/images/${v.n}.qcow2`;
+    if (verb === 'domblkinfo') {
+      if (pos[1] && pos[1] !== 'vda') return E(`error: invalid argument: invalid path ${pos[1]} not assigned to domain`);
+      if (!pos[1]) return E('error: command \'domblkinfo\' requires <device> option') + '\n' + NOTE('磁盘名先用 virsh domblklist ' + v.n + ' 查，一般是 vda');
+      const G = 1024 ** 3;
+      return `Capacity:       ${v.cap * G}\nAllocation:     ${Math.round(v.alloc * G)}\nPhysical:       ${Math.round(v.alloc * G)}` + '\n' + NOTE(`Capacity 是给虚拟机的容量（${v.cap}G），Allocation 是宿主机上实际占用（约 ${v.alloc}G）。qcow2 默认精简置备，用多少占多少`);
+    }
+    if (verb === 'snapshot-create-as') {
+      const name = pos[1] || ('snap-' + Date.now() % 100000);
+      (K.snaps[v.n] = K.snaps[v.n] || []).push({ name, t: C.date(['+%F %T']), st: v.st });
+      return `Domain snapshot ${name} created`;
+    }
+    if (verb === 'snapshot-list') {
+      const L = K.snaps[v.n] || [];
+      return [' Name             Creation Time               State', '-----------------------------------------------------------'].concat(L.map(x => ` ${pad(x.name, 16)} ${pad(x.t + ' +0800', 27)} ${x.st}`)).join('\n');
+    }
+    if (verb === 'snapshot-revert') { const L = K.snaps[v.n] || []; if (!L.find(x => x.name === pos[1])) return E(`error: Domain snapshot not found: no domain snapshot with matching name '${pos[1] || ''}'`); return ''; }
+    if (verb === 'console') return '（模拟：真实环境会连到虚拟机串口控制台，按 Ctrl+] 退出）';
+    return E(`error: unknown command: '${verb}'`);
+  };
+
   /* 数据库客户端 */
   C.mysql = a => {
     const all = a.join(' ');
@@ -1242,8 +1475,9 @@
       if (e.d) return E(`bash: ${name}: Is a directory`);
       const can = isRoot() ? e.m.includes('x') : (e.o === S.user ? e.m[3] === 'x' : e.m[9] === 'x');
       if (!can) return E(`bash: ${name}: Permission denied`) + '\n' + NOTE('脚本没有执行权限，用 chmod +x 文件名 加上，或用 bash 文件名 运行');
-      return runScript(name);
+      return runScript(name, args.slice(1));
     }
+    if (S.fns && S.fns[name]) return callFn(name, args.slice(1));
     const fn = C[name];
     if (!fn) {
       const win = { ipconfig: 'ip a', tasklist: 'ps aux', taskkill: 'kill PID', cls: 'clear', dir: 'ls -l', type: 'cat', findstr: 'grep', tracert: 'traceroute', 'get-process': 'ps aux', 'get-service': 'systemctl status 服务名', 'test-netconnection': 'nc -zv 主机 端口', netsh: 'ip / firewall-cmd' }[name.toLowerCase()];
@@ -1277,28 +1511,234 @@
     return data;
   }
 
-  OT.bash = function (world, line) {
-    S = world;
-    const segs = splitQ(line, ['&&', '||', ';']);
-    const out = [];
-    let prevSep = null;
-    for (const s of segs) {
-      const stmt = s.t.trim();
-      if (stmt) {
-        if (prevSep === '&&' && S.err) break;
-        if (prevSep === '||' && !S.err) { prevSep = s.sep; continue; }
-        S.err = false;
-        if (S.mode !== 'bash') { out.push(OT.run(S, stmt)); prevSep = s.sep; continue; }
-        const r = pipeline(stmt);
-        if (r === '\x1bCLEAR') return r;
-        if (r) out.push(r);
-      }
-      prevSep = s.sep;
+  /* ---------- 脚本解释：; 与换行、if / for / while / 函数、$( ) 与 $(( )) ---------- */
+  let CUR = { script: 0, loop: 0, fn: 0, depth: 0 };
+  function splitStmts(src) {
+    const out = []; let cur = '', q = null, depth = 0;
+    const push = () => { const t = cur.trim(); if (t) out.push(t); cur = ''; };
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (q) { cur += ch; if (ch === '\\' && q !== "'" && i + 1 < src.length) { cur += src[++i]; continue; } if (ch === q) q = null; continue; }
+      if (ch === '\\' && i + 1 < src.length) { if (src[i + 1] === '\n') { i++; continue; } cur += ch + src[++i]; continue; }
+      if (ch === "'" || ch === '"' || ch === '`') { q = ch; cur += ch; continue; }
+      if (ch === '$' && src[i + 1] === '(') { depth++; cur += '$('; i++; continue; }
+      if (depth) { if (ch === '(') depth++; else if (ch === ')') depth--; cur += ch; continue; }
+      if (ch === '#' && (cur === '' || /\s$/.test(cur))) { while (i < src.length && src[i] !== '\n') i++; push(); continue; }
+      if (ch === '\n' || ch === ';') { push(); if (src[i + 1] === ';') i++; continue; }
+      cur += ch;
     }
-    S.sudo = false;
+    push();
+    // then / do / else / 函数的 { 后面可以直接跟命令，拆成两条
+    const r = [];
+    for (const st of out) {
+      let m = st.match(/^(then|do|else|\{)\s+([\s\S]+)$/);
+      if (!m) { const f = st.match(/^((?:function\s+)?\w+\s*\(\)\s*\{|function\s+\w+\s*\{)\s+([\s\S]+)$/); if (f) m = [st, f[1], f[2]]; }
+      if (m) { r.push(m[1]); r.push(...(m[2].match(/^(then|do|else|\{)\s/) ? splitStmts(m[2]) : [m[2]])); } else r.push(st);
+    }
+    return r;
+  }
+  const first = st => st.split(/\s+/)[0];
+  const SYN = w => new Error(`bash: syntax error: 缺少 ${w}\n` + NOTE('在终端里写多行结构要放在一行，用 ; 分隔，例如：for i in 1 2 3; do echo $i; done'));
+  function expect(list, pos, w) { const st = list[pos.i]; if (st === undefined || first(st) !== w) throw SYN(w); pos.i++; }
+  function parse(list, pos, stops) {
+    const body = [];
+    while (pos.i < list.length) {
+      const st = list[pos.i], w = first(st);
+      if (stops.includes(w)) return body;
+      pos.i++;
+      if (w === 'if') {
+        const node = { k: 'if', br: [], els: null };
+        let cond = st.slice(2).trim();
+        for (;;) {
+          const c = cond ? [{ k: 'cmd', s: cond }] : parse(list, pos, ['then']);
+          expect(list, pos, 'then');
+          const b = parse(list, pos, ['elif', 'else', 'fi']);
+          node.br.push([c, b]);
+          const t = list[pos.i]; if (t === undefined) throw SYN('fi');
+          pos.i++;
+          if (first(t) === 'elif') { cond = t.slice(4).trim(); continue; }
+          if (first(t) === 'else') { node.els = parse(list, pos, ['fi']); expect(list, pos, 'fi'); }
+          break;
+        }
+        body.push(node); continue;
+      }
+      if (w === 'for') {
+        const m = st.match(/^for\s+(\w+)(?:\s+in\b\s*([\s\S]*))?$/);
+        if (!m) throw new Error('bash: 模拟环境只支持 for 变量 in 列表; do 命令; done 这种写法');
+        expect(list, pos, 'do'); const b = parse(list, pos, ['done']); expect(list, pos, 'done');
+        body.push({ k: 'for', v: m[1], words: m[2] == null ? '"$@"' : m[2], b }); continue;
+      }
+      if (w === 'while' || w === 'until') {
+        const cond = st.slice(w.length).trim();
+        const c = cond ? [{ k: 'cmd', s: cond }] : parse(list, pos, ['do']);
+        expect(list, pos, 'do'); const b = parse(list, pos, ['done']); expect(list, pos, 'done');
+        body.push({ k: 'while', neg: w === 'until', c, b }); continue;
+      }
+      const fm = st.match(/^(?:function\s+)?(\w+)\s*\(\)\s*(\{)?$/) || st.match(/^function\s+(\w+)\s*(\{)?$/);
+      if (fm) {
+        if (!fm[2]) expect(list, pos, '{');
+        const b = parse(list, pos, ['}']); expect(list, pos, '}');
+        body.push({ k: 'fn', name: fm[1], b }); continue;
+      }
+      if (['then', 'do', 'done', 'fi', 'else', 'elif', '}'].includes(w)) throw new Error(`bash: syntax error near unexpected token \`${w}'`);
+      body.push({ k: 'cmd', s: st });
+    }
+    return body;
+  }
+  function loopBody(b, out) {
+    CUR.loop++;
+    try { run(b, out); return null; }
+    catch (x) { if (x && x.brk) return 'break'; if (x && x.cont) return null; throw x; }
+    finally { CUR.loop--; }
+  }
+  function run(nodes, out) {
+    for (const n of nodes) {
+      if (n.k === 'cmd') { simple(n.s, out); continue; }
+      if (n.k === 'fn') { S.fns = S.fns || {}; S.fns[n.name] = n.b; S.err = false; continue; }
+      if (n.k === 'if') {
+        let hit = false;
+        for (const [c, b] of n.br) { run(c, out); if (!S.err) { run(b, out); hit = true; break; } }
+        if (!hit) { if (n.els) run(n.els, out); else S.err = false; }
+        continue;
+      }
+      if (n.k === 'for') {
+        const w = n.words.trim();
+        const items = /^"?\$[@*]"?$/.test(w) ? (S.args || []).slice() : [].concat(...tok(subst(w)).map(glob));
+        S.err = false;
+        for (const it of items) { S.env[n.v] = it; if (loopBody(n.b, out) === 'break') break; }
+        continue;
+      }
+      if (n.k === 'while') {
+        let k = 0;
+        for (;;) {
+          run(n.c, out);
+          if (!S.err === n.neg) break;
+          if (++k > 200) { out.push(NOTE('循环超过 200 次，模拟器已自动停止。真实环境里死循环要按 Ctrl+C 结束')); break; }
+          if (loopBody(n.b, out) === 'break') break;
+        }
+        S.err = false;
+      }
+    }
+  }
+  function hasBareSpace(v) {
+    let q = null, d = 0;
+    for (let i = 0; i < v.length; i++) {
+      const c = v[i];
+      if (q) { if (c === q) q = null; continue; }
+      if (c === "'" || c === '"' || c === '`') { q = c; continue; }
+      if (c === '$' && v[i + 1] === '(') { d++; i++; continue; }
+      if (d) { if (c === '(') d++; else if (c === ')') d--; continue; }
+      if (/\s/.test(c)) return true;
+    }
+    return false;
+  }
+  function simple(stmt, out) {
+    const segs = splitQ(stmt, ['&&', '||']);
+    let prevSep = null;
+    for (const sg of segs) {
+      let st = sg.t.trim();
+      if (st && !((prevSep === '&&' && S.err) || (prevSep === '||' && !S.err))) {
+        if (S.mode !== 'bash') { S.err = false; out.push(OT.run(S, st)); prevSep = sg.sep; continue; }
+        let neg = false; if (/^!\s/.test(st)) { neg = true; st = st.slice(1).trim(); }
+        const w = first(st), arg1 = st.split(/\s+/)[1];
+        if ((w === 'break' || w === 'continue') && CUR.loop) throw w === 'break' ? { brk: 1 } : { cont: 1 };
+        if (w === 'return' && CUR.fn) throw { ret: +(arg1 || 0) };
+        if (w === 'exit' && CUR.script) throw { exit: arg1 != null ? +arg1 : (S.err ? 1 : 0) };
+        S.prevErr = S.exitCode != null ? S.exitCode : (S.err ? 1 : 0); S.exitCode = null;
+        S.err = false;
+        const am = st.match(/^(?:local\s+|readonly\s+)?(\w+)=([\s\S]*)$/);
+        if (am && !hasBareSpace(am[2])) {
+          S.env[am[1]] = tok(subst(am[2])).map(t => t.v).join(' ');
+        } else {
+          const r = pipeline(subst(st));
+          if (r) out.push(r);
+        }
+        if (neg) S.err = !S.err;
+      }
+      prevSep = sg.sep;
+    }
+  }
+  function capture(src) {
+    const out = [];
+    runSrc(src, out);
+    const r = out.join('\n').split('\n').filter(l => !/^（提示/.test(l)).join('\n').replace(/\n+$/, '');
+    return r;
+  }
+  function arithm(e) {
+    const x = e.replace(/\$?\{?([A-Za-z_]\w*|\d+)\}?/g, (m, n) => (/^\d+$/.test(m) ? m : String(parseInt(envv(n), 10) || 0)));
+    if (!/^[\d\s+\-*/%()<>=!&|]*$/.test(x)) return '0';
+    try { const v = Function('return (' + x + ')')(); return String(typeof v === 'boolean' ? +v : Math.trunc(v)); } catch (err) { return '0'; }
+  }
+  function subst(s) {
+    if (!/\$\(|`/.test(s)) return s;
+    let r = '', q = null;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (q === "'") { r += ch; if (ch === "'") q = null; continue; }
+      if (ch === "'" && !q) { q = "'"; r += ch; continue; }
+      if (ch === '"') { q = q ? null : '"'; r += ch; continue; }
+      if (ch === '\\' && i + 1 < s.length) { r += ch + s[++i]; continue; }
+      if (ch === '$' && s[i + 1] === '(') {
+        const arith = s[i + 2] === '(';
+        let d = 0, j = i + 1, qq = null;
+        for (; j < s.length; j++) { const c = s[j]; if (qq) { if (c === qq) qq = null; continue; } if (c === "'" || c === '"') { qq = c; continue; } if (c === '(') d++; else if (c === ')') { d--; if (d === 0) break; } }
+        const inner = s.slice(i + 2, j);
+        let v = arith ? arithm(inner.slice(1, -1)) : capture(inner);
+        if (q === '"') v = v.replace(/"/g, '');
+        r += v; i = j; continue;
+      }
+      if (ch === '`') { const j = s.indexOf('`', i + 1); if (j > 0) { let v = capture(s.slice(i + 1, j)); if (q === '"') v = v.replace(/"/g, ''); r += v; i = j; continue; } }
+      r += ch;
+    }
+    return r;
+  }
+  function runSrc(src, out) {
+    let nodes;
+    try { nodes = parse(splitStmts(src), { i: 0 }, []); }
+    catch (x) { out.push(E(x.message)); return; }
+    try { run(nodes, out); }
+    catch (x) {
+      if (x && (x.brk || x.cont)) return;
+      throw x;
+    }
+  }
+  function setArgs(name, args) {
+    const keep = { args: S.args, env: {} };
+    ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '#', '@'].forEach(k => { keep.env[k] = S.env[k]; delete S.env[k]; });
+    S.args = args.slice(); S.env['0'] = name; args.slice(0, 9).forEach((a, i) => { S.env[String(i + 1)] = a; });
+    S.env['#'] = String(args.length); S.env['@'] = args.join(' ');
+    return keep;
+  }
+  function restoreArgs(keep) { S.args = keep.args; Object.entries(keep.env).forEach(([k, v]) => { if (v == null) delete S.env[k]; else S.env[k] = v; }); }
+  function callFn(name, args) {
+    const out = [], keep = setArgs(name, args), prev = CUR;
+    CUR = Object.assign({}, prev, { fn: prev.fn + 1, loop: 0 });
+    try { run(S.fns[name], out); }
+    catch (x) { if (x && x.ret != null) { S.err = x.ret !== 0; S.exitCode = x.ret; } else throw x; }
+    finally { CUR = prev; restoreArgs(keep); }
     return out.join('\n');
+  }
+
+  OT.bash = function (world, line) {
+    S = world; CUR = { script: 0, loop: 0, fn: 0, depth: 0 };
+    const out = [];
+    try { runSrc(line, out); }
+    catch (x) { if (!(x && (x.ret != null || x.exit != null))) throw x; }
+    S.sudo = false;
+    if (out.includes('\x1bCLEAR')) return '\x1bCLEAR';
+    const ed = out.find(x => /^\x1bEDIT:/.test(x)); if (ed) return ed;
+    return out.filter(x => x !== '').join('\n');
   };
   OT.bindBash = w => { S = w; };
+  /* 页面编辑器（vi / nano）读写文件 */
+  OT.editLoad = (world, path) => { S = world; const f = F(path); return f && !f.d ? f.c : ''; };
+  OT.editSave = (world, path, text, asRoot) => {
+    S = world; S.sudo = !!asRoot; S.err = false;
+    const r = writeFile(path, text.endsWith('\n') || !text ? text : text + '\n');
+    S.sudo = false;
+    if (r) return { err: r.replace(/^bash: /, '') + (asRoot ? '' : '\n' + NOTE('没有写权限。改系统文件要用 sudo vi 文件名')) };
+    return { msg: `"${path}" ${text.split('\n').filter((l, i, a) => i < a.length - 1 || l).length}L, ${new TextEncoder().encode(text).length}B written` };
+  };
   OT.bashCommands = () => Object.keys(C);
   OT.bashComplete = function (world, word, first) {
     S = world;
