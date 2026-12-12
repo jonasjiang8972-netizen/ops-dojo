@@ -199,6 +199,9 @@
   ];
 
   OT.MODULES.forEach(m => m.tasks.forEach((t, i) => { t.id = m.id + '-' + (i + 1); }));
+  /* 命令因权限、语法、找不到命令或 SQL 报错而没执行成功时，即使写法对了也不算过关 */
+  OT.FAILED = /Permission denied|command not found|^ERROR \d{4}|% Invalid input|is not recognized as|: The term '|syntax error|integer expression expected|模拟器内部错误/m;
+  OT.passed = (t, line, out, S) => { if (OT.FAILED.test(String(out || ''))) return false; try { return !!t.ck(line.replace(/\s+/g, ' ').trim(), S); } catch (e) { return false; } };
 
   OT.QUIZ = [
     { q: '客户说：“你们系统访问很慢。”第一步最该做什么？', o: ['马上重启应用服务器', '先问清范围：哪些人、哪个功能、从什么时候开始、最近有没有变更', '建议客户升级带宽', '直接去数据库查慢查询'], a: 1, why: '先界定现象和范围，再按网络 → 服务器资源 → 应用 → 数据库分层排查。直接重启会丢失现场，而且问题可能马上复现。', talk: '“为了尽快定位，我先确认三点：是所有人都慢还是部分人？是整体慢还是某个功能慢？大概从什么时候开始，最近有没有做过变更？”', cmd: 'ping、curl -w "%{time_total}"、top、df -h' },

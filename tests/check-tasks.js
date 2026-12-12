@@ -13,7 +13,7 @@ for (const dist of ['rhel','ubuntu','kylin']) {
       const a = typeof t.a==='function'? t.a(S.d): t.a;
       const lines = /→/.test(a) ? a.split('→').map(s=>s.trim()) : [a];
       let ok=false, outp='';
-      for (const l of lines){ outp=OT.run(S,l); try{ ok = !!t.ck(l.replace(/\s+/g,' ').trim(), S);}catch(e){ok=false; outp+=' EXC '+e.message;} }
+      for (const l of lines){ outp=OT.run(S,l); ok = OT.passed(t, l, outp, S); }
       if(!ok){fails++; console.log(`FAIL ${dist} ${t.id} ${t.t}: ${a}\n   -> ${String(outp).slice(0,200)}`);}
       if(typeof t.h!=='function' && typeof t.h!=='string') console.log('bad hint',t.id);
     });

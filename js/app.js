@@ -91,12 +91,10 @@
     renderMods(); renderTask(); enterModule(false);
   }
 
-  function checkTask(line) {
+  function checkTask(line, out) {
     const t = task();
     if (P.done[t.id]) return;
-    let ok = false;
-    try { ok = !!t.ck(line.replace(/\s+/g, ' ').trim(), S); } catch (e) { ok = false; }
-    if (!ok) return;
+    if (!OT.passed(t, line, out, S)) return;
     P.done[t.id] = Date.now(); save();
     print(`✓ 过关：${t.t}`, 'ok');
     renderMods(); renderTask();
@@ -113,7 +111,7 @@
     if (em) { openEditor(em[3], em[1] === '1', em[2], line); return; }
     print(r);
     setPrompt();
-    checkTask(line);
+    checkTask(line, r);
   }
 
   /* vi / nano：页面内简化编辑器 */
@@ -129,10 +127,11 @@
   function closeEditor(saveIt) {
     if (!edCur) return;
     const c = edCur; edCur = null;
-    if (saveIt) { const r = OT.editSave(S, c.path, edText.value, c.asRoot); print(r.err || r.msg, r.err ? null : 'sys'); }
+    let res = '';
+    if (saveIt) { const r = OT.editSave(S, c.path, edText.value, c.asRoot); res = r.err || ''; print(r.err || r.msg, r.err ? null : 'sys'); }
     else print('（已放弃修改）', 'sys');
     if (ed.open) ed.close();
-    setPrompt(); checkTask(c.line); cmd.focus();
+    setPrompt(); checkTask(c.line, res); cmd.focus();
   }
   $('#edSave').addEventListener('click', () => closeEditor(true));
   ed.addEventListener('close', () => closeEditor(false));
